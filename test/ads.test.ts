@@ -11,7 +11,7 @@ test('no interstitial or bonus-gift ad while a new player learns the game', () =
 
 test('the bonus-gift offer never lands on an interstitial level', () => {
   for (let level = 1; level <= 300; level++) assert.equal(interstitialDue(level) && bonusAdDue(level), false);
-  assert.equal(bonusAdDue(10), true);
-  assert.equal(bonusAdDue(15), false); // interstitial level
+  assert.equal(bonusAdDue(15), true);
+  assert.equal(bonusAdDue(10), false); // interstitial level
   assert.equal(bonusAdDue(5), false); // before bonusFromLevel
 });

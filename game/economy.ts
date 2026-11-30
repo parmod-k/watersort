@@ -21,7 +21,7 @@ export const ADS = {
   /** No interstitials while a new player learns the game. */
   interstitialFromLevel: 6,
   /** Then one interstitial every this many cleared levels. */
-  interstitialEvery: 3,
+  interstitialEvery: 2,
   /** Bonus-gift offer (rewarded interstitial with a skippable intro) from this level... */
   bonusFromLevel: 10,
   /** ...every this many levels, on levels where no interstitial is due. */

@@ -67,7 +67,7 @@ Ads tabhi safe hain jab consent pehle aaye, ad hamesha band kiya ja sake, aur ad
 
 | Format | Rule | App mein setting |
 | --- | --- | --- |
-| Interstitial | Sirf natural break par (level complete), gameplay ke beech nahi, app khulte hi nahi | Level 6 se, har 3 level par ek (`interstitialFromLevel`, `interstitialEvery`) |
+| Interstitial | Sirf natural break par (level complete), gameplay ke beech nahi, app khulte hi nahi | Level 6 se, har 2 level par ek (`interstitialFromLevel`, `interstitialEvery`) |
 | Rewarded | User khud chune; reward saaf likha ho; reward tabhi jab `EARNED_REWARD` aaye | Coins ke liye button; Remove Ads ke baad bhi rehta hai |
 | Rewarded interstitial | Shuru hone se pehle skip karne wali intro screen zaroori | Bonus gift: level 10 se, har 5 level, interstitial wale level par nahi |
 | App open | Loading/return par; jaldi-jaldi nahi; purchase sheet se lautne par nahi | 30 s bahar rehne ke baad, min 4 min gap, `holdAppOpen()` purchase ke dauraan |

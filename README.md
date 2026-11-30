@@ -198,7 +198,7 @@ AdMob app ID (Android, in `app.json`): `ca-app-pub-5371388954072964~8691216029`
 | Format | Android ad unit ID | Where and when |
 | --- | --- | --- |
 | Rewarded | `ca-app-pub-5371388954072964/9068735955` | Player's choice: double level coins, or coins when short for a booster |
-| Interstitial | `ca-app-pub-5371388954072964/1828540189` | After "Next Level" every 3rd level, from level 6 |
+| Interstitial | `ca-app-pub-5371388954072964/1828540189` | After "Next Level" every 2nd level, from level 6 |
 | Banner (anchored adaptive) | `ca-app-pub-5371388954072964/1956532691` | Bottom of Stages, Themes, Rank and Profile. Never on the Play board or in the Shop |
 | Rewarded interstitial | `ca-app-pub-5371388954072964/5350736812` | "Bonus gift" (+75 coins) every 5th level from level 10, on levels without an interstitial. A 5-second intro with "No thanks" comes first, as AdMob requires |
 | App open | `ca-app-pub-5371388954072964/3669244626` | When returning to the game after 30 s or more away, at most every 4 minutes, from level 6. Never after a purchase, Restore or Manage subscription |
