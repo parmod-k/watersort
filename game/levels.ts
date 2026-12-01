@@ -22,20 +22,25 @@ export type SolverMove = { source: number; target: number; count: number };
 // Difficulty curve
 // ---------------------------------------------------------------------------
 
-/** 2 colors on level 1, 3 from level 2, then one more every 4 levels, capped at the full palette (14). */
+/** 2 colors on level 1, 3 from level 2, then one more every 3 levels, capped at the full palette (14). */
 export function colorCountFor(level: number) {
   if (level <= 1) return 2;
-  return Math.min(liquidOrder.length, 3 + Math.floor((level - 2) / 4));
+  return Math.min(liquidOrder.length, 3 + Math.floor((level - 2) / 3));
 }
 
 /** 0 = big same-color blocks, 1 = every layer alternates. */
 export function fragmentationFor(level: number) {
-  return Math.max(0, Math.min(1, (level - 4) / 24));
+  return Math.max(0, Math.min(1, (level - 3) / 16));
 }
 
-/** Every 5th level from 25 on hides all but the top layer of each bottle. */
+/** Every 5th level from 15 on hides all but the top layer of each bottle. */
 export function isMysteryLevel(level: number) {
-  return level >= 25 && level % 5 === 0;
+  return level >= 15 && level % 5 === 0;
+}
+
+/** Chance that a level starts with only 1 empty bottle: none up to level 15, rising to 85% by level 45. */
+export function oneEmptyChanceFor(level: number) {
+  return level > 15 ? Math.min(0.85, (level - 15) / 30) : 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -300,9 +305,9 @@ export function generateLevel(level: number): Level {
   const frag = fragmentationFor(level);
   const mystery = isMysteryLevel(level);
 
-  // Easy levels get 2 empty bottles; past level 30, increasingly often only 1. A board with one
+  // Easy levels get 2 empty bottles; past level 15, increasingly often only 1. A board with one
   // empty bottle keeps the same total free space, but scattered across partly filled bottles.
-  const wantOneEmpty = level > 30 && rand() < Math.min(0.75, (level - 30) / 40);
+  const wantOneEmpty = rand() < oneEmptyChanceFor(level);
 
   let result: Level | null = null;
   for (let attempt = 0; attempt < 40 && !result; attempt++) {

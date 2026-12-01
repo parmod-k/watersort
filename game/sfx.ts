@@ -16,6 +16,8 @@ const ramps: Partial<Record<Sfx, ReturnType<typeof setInterval>>> = {};
 // `playbackRate` is read-only on native players (assigning it throws), and `setPlaybackRate` applies
 // asynchronously, so the last requested rate is tracked here for ramps to start from.
 const rates: Partial<Record<Sfx, number>> = {};
+// Sounds asked to play before their file finished loading; they start as soon as it has.
+const pending = new Set<Sfx>();
 
 function setRate(name: Sfx, p: AudioPlayer, rate: number) {
   rates[name] = rate;
@@ -33,6 +35,13 @@ function player(name: Sfx) {
     const p = createAudioPlayer(sources[name]);
     // A changed rate should shift the pitch too, like a real vessel's note rising as it fills.
     p.shouldCorrectPitch = false;
+    p.addListener('playbackStatusUpdate', (status) => {
+      if (status.isLoaded && pending.delete(name)) {
+        try {
+          p.play();
+        } catch {}
+      }
+    });
     players[name] = p;
   }
   return players[name];
@@ -43,6 +52,16 @@ subscribeSettings(() => {
   if (!getSettings().sound) (Object.keys(players) as Sfx[]).forEach((name) => stopSfx(name));
 });
 
+/**
+ * Creates every player up front. Files load asynchronously, so a sound first created on demand
+ * misses its first play; call this when the game screen opens.
+ */
+export function preloadSfx() {
+  try {
+    (Object.keys(sources) as Sfx[]).forEach((name) => player(name));
+  } catch {}
+}
+
 export function playSfx(name: Sfx, { volume = 1, rate = 1 }: Levels = {}) {
   if (!getSettings().sound) return;
   try {
@@ -52,6 +71,10 @@ export function playSfx(name: Sfx, { volume = 1, rate = 1 }: Levels = {}) {
       p.volume = volume;
       setRate(name, p, rate);
     } catch {}
+    if (!p.isLoaded) {
+      pending.add(name);
+      return;
+    }
     p.seekTo(0).catch(() => {});
     p.play();
   } catch {}
@@ -84,6 +107,7 @@ export function rampSfx(name: Sfx, to: Levels, ms: number, onDone?: () => void) 
 export function stopSfx(name: Sfx, fadeMs = 0) {
   const p = players[name];
   if (!p) return;
+  pending.delete(name);
   const stop = () => {
     try {
       p.pause();

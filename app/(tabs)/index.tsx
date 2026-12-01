@@ -32,7 +32,7 @@ import { scoreFor, targetSeconds } from '../../game/scoring';
 import { completeLevel, grantAdCoins, payForBooster, useProgress } from '../../game/progress';
 import { showRewarded, useRewardedReady } from '../../game/ads';
 import { Booster, BOOSTERS, boosterPrice, ECONOMY } from '../../game/economy';
-import { playSfx, rampSfx, stopSfx } from '../../game/sfx';
+import { playSfx, preloadSfx, rampSfx, stopSfx } from '../../game/sfx';
 import { contentMaxWidth, useResponsive } from '../../theme/responsive';
 
 /** Upper bound on bottles on the board (largest level plus the extra-bottle power-up). */
@@ -73,6 +73,9 @@ export default function PlayScreen() {
   const levelNum = progress.current;
   const level = useMemo(() => generateLevel(levelNum), [levelNum]);
   const palette = fluidPalette(progress.equipped.fluid);
+
+  // Load the sound files now so the very first pour isn't silent.
+  useEffect(() => preloadSfx(), []);
 
   const [tubes, setTubes] = useState<TubeColor[][]>(() => level.tubes.map((t) => [...t]));
   const [hidden, setHidden] = useState<number[]>(() => [...level.hidden]);
