@@ -24,12 +24,16 @@ import {
   type PurchaseIOS,
 } from 'expo-iap';
 import { holdAppOpen } from './ads';
-import { applyPurchase, getProgress, notePendingPurchase, setEntitlements } from './progress';
+import { applyPurchase, getProgress, notePendingPurchase, setEntitlements, setVipCoinsFrom } from './progress';
 import {
+  AD_FREE_PASS,
   IN_APP_SKUS,
+  PASS_TRIAL_DAYS,
+  passTrialOfferId,
   productKind,
   productName,
   REMOVE_ADS,
+  SUBS_TYPE_SKUS,
   SUBSCRIPTION_SKUS,
   type BillingState,
   type BuyResult,
@@ -37,7 +41,16 @@ import {
   type RestoreResult,
   type StoreProduct,
 } from './shop';
-import { pickSubscription, purchaseCoins, type PurchaseRecord, type SubscriptionState } from './wallet';
+import {
+  adPassExpiry,
+  DAY_MS,
+  passTrialDays,
+  pickSubscription,
+  purchaseCoins,
+  type AdPassState,
+  type PurchaseRecord,
+  type SubscriptionState,
+} from './wallet';
 
 /**
  * Google Play Billing / StoreKit 2 through expo-iap, with no server. Every purchase, whether it
@@ -111,10 +124,32 @@ function offerToken(p: ProductSubscription) {
   return (offers.find((o) => o.id === o.basePlanIdAndroid) ?? offers[0])?.offerTokenAndroid ?? undefined;
 }
 
+/** Offer tokens of the pass-holder free trials on this VIP product, by trial length in days. */
+function trialOffers(p: ProductSubscription) {
+  if (p.platform !== 'android') return undefined;
+  const found: Record<number, string> = {};
+  for (const days of PASS_TRIAL_DAYS) {
+    const o = p.subscriptionOffers.find((x) => x.id === passTrialOfferId(days) && x.offerTokenAndroid);
+    if (o) found[days] = o.offerTokenAndroid!;
+  }
+  return Object.keys(found).length ? found : undefined;
+}
+
+/**
+ * The free trial (days and offer token) a VIP purchase gets right now: the longest that fits in
+ * the player's running Ad-free Pass, or null.
+ */
+export function vipTrialFor(product: StoreProduct | undefined, now = Date.now()) {
+  const offers = product?.trialOffers;
+  if (!offers) return null;
+  const days = passTrialDays(getProgress().entitlements, Object.keys(offers).map(Number), now);
+  return days ? { days, offerToken: offers[days] } : null;
+}
+
 async function loadProducts() {
   const [inApp, subs] = await Promise.all([
     fetchProducts({ skus: IN_APP_SKUS, type: 'in-app' }),
-    fetchProducts({ skus: SUBSCRIPTION_SKUS, type: 'subs' }),
+    fetchProducts({ skus: SUBS_TYPE_SKUS, type: 'subs' }),
   ]);
   const products: Record<string, StoreProduct> = {};
   for (const p of (inApp ?? []) as Product[]) {
@@ -123,7 +158,14 @@ async function loadProducts() {
   for (const p of (subs ?? []) as ProductSubscription[]) {
     const token = offerToken(p);
     const offer = p.platform === 'android' ? p.subscriptionOffers.find((o) => o.offerTokenAndroid === token) : undefined;
-    products[p.id] = { id: p.id, title: p.displayName || p.title, price: offer?.displayPrice ?? p.displayPrice, type: 'subs', offerToken: token };
+    products[p.id] = {
+      id: p.id,
+      title: p.displayName || p.title,
+      price: offer?.displayPrice ?? p.displayPrice,
+      type: 'subs',
+      offerToken: token,
+      trialOffers: trialOffers(p),
+    };
   }
   update({ products });
 }
@@ -162,6 +204,22 @@ function toRecord(p: Purchase, kind: ProductKind, origin: Origin): PurchaseRecor
   };
 }
 
+/**
+ * If the store still reports a pass this device can't account for (bought before a reinstall and
+ * then topped up), trust the store until the next check, which happens on every return to the app.
+ */
+const PASS_RECHECK_MS = 60 * 60_000;
+
+/**
+ * The Ad-free Pass state from the pass purchases saved on this device. With `onStore`, the store
+ * has just confirmed a pass is still running.
+ */
+function adPassFrom(onStore: boolean, now = Date.now()): AdPassState | null {
+  const end = adPassExpiry(getProgress().purchases, AD_FREE_PASS.id, AD_FREE_PASS.days);
+  if (end !== null && end > now) return { productId: AD_FREE_PASS.id, expiresAt: end };
+  return onStore ? { productId: AD_FREE_PASS.id, expiresAt: now + PASS_RECHECK_MS } : null;
+}
+
 function subscriptionFrom(p: Purchase): SubscriptionState {
   return {
     productId: p.productId,
@@ -192,6 +250,8 @@ async function handlePurchase(p: Purchase, origin: Origin): Promise<'delivered' 
   if (kind === 'removeAds') setEntitlements({ ...getProgress().entitlements, removeAds: true });
   if (kind === 'subscription') setEntitlements({ ...getProgress().entitlements, subscription: subscriptionFrom(p) });
   applyPurchase(record);
+  // After applyPurchase, so this purchase's days are counted.
+  if (kind === 'adPass') setEntitlements({ ...getProgress().entitlements, adPass: adPassFrom(true) });
 
   // Android: an acknowledged non-consumable is already finished. iOS finishing twice is harmless.
   const done = kind !== 'coins' && !!asAndroid(p)?.isAcknowledgedAndroid;
@@ -226,9 +286,12 @@ async function syncWithStore(origin: Exclude<Origin, 'purchase'>) {
   const purchases = await getAvailablePurchases({ onlyIncludeActiveItemsIOS: true });
   for (const p of purchases) await handlePurchase(p, origin);
   const subs = await getActiveSubscriptions(SUBSCRIPTION_SKUS);
+  const owned = (id: string) => purchases.some((p) => p.productId === id && p.purchaseState === 'purchased');
   setEntitlements({
-    removeAds: purchases.some((p) => p.productId === REMOVE_ADS && p.purchaseState === 'purchased'),
+    removeAds: owned(REMOVE_ADS),
     subscription: pickSubscription(subs.map(toSubscriptionState)),
+    // Play stops listing a prepaid plan once it expires (or is refunded): then ads come back.
+    adPass: owned(AD_FREE_PASS.id) ? adPassFrom(true) : null,
     checkedAt: Date.now(),
   });
   lastSync = Date.now();
@@ -284,6 +347,15 @@ export async function buy(productId: string): Promise<BuyResult> {
   update({ buying: productId });
   try {
     if (product.type === 'subs') {
+      // Pass holders buying VIP: start with a free trial that ends about when the pass does.
+      const trial = vipTrialFor(product);
+      const token = trial?.offerToken ?? product.offerToken;
+      if (trial) {
+        const coinsFrom = Date.now() + trial.days * DAY_MS;
+        void result.then((r) => {
+          if (r.outcome === 'success') setVipCoinsFrom(coinsFrom);
+        });
+      }
       await requestPurchase({
         type: 'subs',
         request: {
@@ -291,7 +363,7 @@ export async function buy(productId: string): Promise<BuyResult> {
           google: {
             skus: [productId],
             obfuscatedAccountId: playerId,
-            subscriptionOffers: product.offerToken ? [{ sku: productId, offerToken: product.offerToken }] : [],
+            subscriptionOffers: token ? [{ sku: productId, offerToken: token }] : [],
           },
         },
       });

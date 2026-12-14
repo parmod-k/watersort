@@ -22,7 +22,7 @@ export type PurchaseRecord = {
   purchasedAt: number;
   /** Localized price from the store at the time, when the product details were loaded. */
   price: string | null;
-  /** Coins paid out for this purchase (0 for Remove Ads and subscriptions). */
+  /** Coins paid out for this purchase (0 for Remove Ads, the Ad-free Pass and subscriptions). */
   coins: number;
   /** pending: awaiting payment (Android "slow" payment methods); restored: found via Restore / on a new device. */
   status: 'pending' | 'completed' | 'restored';
@@ -37,14 +37,18 @@ export type SubscriptionState = {
   expiresAt: number | null;
 };
 
+/** A prepaid Ad-free Pass: ad-free until expiresAt, then ads come back on their own. */
+export type AdPassState = { productId: string; expiresAt: number };
+
 export type Entitlements = {
   removeAds: boolean;
   subscription: SubscriptionState | null;
+  adPass: AdPassState | null;
   /** Last time the store confirmed these; null if it never has on this device. */
   checkedAt: number | null;
 };
 
-export const NO_ENTITLEMENTS: Entitlements = { removeAds: false, subscription: null, checkedAt: null };
+export const NO_ENTITLEMENTS: Entitlements = { removeAds: false, subscription: null, adPass: null, checkedAt: null };
 
 /**
  * How long a subscription without a known expiry (Google Play) keeps counting as active while the
@@ -123,9 +127,44 @@ export function subscriptionActive(e: Entitlements, now = Date.now()) {
   return e.checkedAt !== null && now - e.checkedAt < OFFLINE_GRACE_MS;
 }
 
-/** Interstitial ads are skipped for Remove Ads owners and active VIPs. */
+export const DAY_MS = 86_400_000;
+
+/**
+ * When the Ad-free Pass runs out, from the pass purchases this device knows about. Each purchase
+ * adds `days` starting from the later of its purchase time and the end of the time already paid
+ * for (a purchase while a pass is still running extends it, as Play top-ups do). Pending
+ * purchases don't count. Null if there are none.
+ */
+export function adPassExpiry(purchases: PurchaseRecord[], productId: string, days: number): number | null {
+  const times = purchases
+    .filter((r) => r.productId === productId && r.status !== 'pending')
+    .map((r) => r.purchasedAt)
+    .sort((a, b) => a - b);
+  if (times.length === 0) return null;
+  let end = 0;
+  for (const t of times) end = Math.max(end, t) + days * DAY_MS;
+  return end;
+}
+
+/** True until the pass's expiry time. Purely time-based, so ads return on time even offline. */
+export function adPassActive(e: Entitlements, now = Date.now()) {
+  return !!e.adPass && now < e.adPass.expiresAt;
+}
+
+/**
+ * For a player with an Ad-free Pass running: the longest VIP free trial (of `available`, in days)
+ * that ends no later than the pass, or null if none fits (or there's no pass).
+ */
+export function passTrialDays(e: Entitlements, available: number[], now = Date.now()): number | null {
+  if (!adPassActive(e, now)) return null;
+  const left = e.adPass!.expiresAt - now;
+  const fits = available.filter((d) => d > 0 && d * DAY_MS <= left);
+  return fits.length ? Math.max(...fits) : null;
+}
+
+/** Interstitial ads are skipped for Remove Ads owners, active VIPs and while an Ad-free Pass runs. */
 export function isAdFree(e: Entitlements, now = Date.now()) {
-  return e.removeAds || subscriptionActive(e, now);
+  return e.removeAds || subscriptionActive(e, now) || adPassActive(e, now);
 }
 
 /** Of several subscription states (e.g. monthly then upgraded to yearly), the one that matters. */

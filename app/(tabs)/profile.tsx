@@ -13,7 +13,7 @@ import { openLegal, PRIVACY_POLICY_URL, TERMS_URL } from '../../game/legal';
 import { useProgress } from '../../game/progress';
 import { statsFor } from '../../game/scoring';
 import { productName } from '../../game/shop';
-import { isAdFree, subscriptionActive, type PurchaseRecord } from '../../game/wallet';
+import { adPassActive, isAdFree, subscriptionActive, type PurchaseRecord } from '../../game/wallet';
 import type { CoinReason } from '../../game/economy';
 
 type IconName = keyof typeof MaterialIcons.glyphMap;
@@ -76,7 +76,14 @@ export default function ProfileScreen() {
   const shownCoins = showAllCoins ? coinRows : coinRows.slice(0, SHORT_HISTORY);
   const purchases = [...progress.purchases].reverse();
 
-  const adStatus = entitlements.removeAds ? 'Remove Ads owned' : vip ? 'VIP active' : 'Ads on';
+  const pass = adPassActive(entitlements);
+  const adStatus = entitlements.removeAds
+    ? 'Remove Ads owned'
+    : vip
+      ? 'VIP active'
+      : pass
+        ? `Ad-free Pass until ${formatDate(entitlements.adPass!.expiresAt)}`
+        : 'Ads on';
   const store = Platform.OS === 'ios' ? 'Apple ID' : 'Google account';
   const backupText =
     Platform.OS === 'android'
@@ -100,7 +107,7 @@ export default function ProfileScreen() {
               </Text>
               <Text style={styles.playerSub}>Guest player · since {formatDate(progress.createdAt)}</Text>
             </View>
-            {(entitlements.removeAds || vip) && (
+            {(entitlements.removeAds || vip || pass) && (
               <View style={[styles.badge, { backgroundColor: vip ? colors.purple : colors.greenDeep }]}>
                 <MaterialIcons name={vip ? 'workspace-premium' : 'block'} size={12} color="#FFFFFF" />
                 <Text style={styles.badgeText}>{vip ? 'VIP' : 'AD-FREE'}</Text>
@@ -161,7 +168,7 @@ export default function ProfileScreen() {
             purchases.map((p, i) => (
               <View key={p.key} style={[styles.listRow, i > 0 && styles.listDivider]}>
                 <MaterialIcons
-                  name={p.kind === 'coins' ? 'shopping-bag' : p.kind === 'removeAds' ? 'block' : 'workspace-premium'}
+                  name={p.kind === 'coins' ? 'shopping-bag' : p.kind === 'removeAds' ? 'block' : p.kind === 'adPass' ? 'timer' : 'workspace-premium'}
                   size={22}
                   color={colors.purple}
                 />

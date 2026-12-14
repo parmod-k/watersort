@@ -37,7 +37,8 @@ Use the same product IDs in both stores. If you change them, update `game/shop.t
 | Product ID | Type (Play / App Store) | Gives |
 | --- | --- | --- |
 | `coins_500`, `coins_1500`, `coins_4000`, `coins_10000` | One-time product, consumable / Consumable | That many coins, once per purchase |
-| `remove_ads` | One-time product, non-consumable / Non-Consumable | No interstitial ads, forever (rewarded ads stay optional) |
+| `remove_ads` | One-time product, non-consumable / Non-Consumable | **No longer sold** (card shown only to owners). Earlier buyers keep no forced ads forever and can still restore it. Keep the product in the stores (deactivating it in Play is fine) |
+| `ad_free_pass` (Android only) | Subscription with one **Prepaid** base plan, 30 days (no iOS product yet) | No interstitial or banner ads for 30 days (`AD_FREE_PASS.days`). Paid once, never renews; ads come back when it ends |
 | `vip_monthly`, `vip_yearly` | Subscription with one auto-renewing base plan / Auto-Renewable Subscription (both in one subscription group) | No interstitial ads + 200 coins a day (`VIP.dailyCoins`) |
 
 Prices are set in the store consoles and shown in the player's currency. The pack labels ("Popular",
@@ -68,7 +69,18 @@ installed from Play (internal testing track) or signed with the same key, for re
   is used. A Play subscription counts as active for up to 7 days without a store check.
 - **Restore Purchases** (Shop) brings back Remove Ads and an active VIP from the store account, and
   delivers any coin pack that was paid for but never delivered.
-- Ad-free (Remove Ads or VIP) turns off banners, interstitials, app-open ads and the bonus-gift offer. Rewarded ads stay because players choose them. See the ads section below.
+- **Ad-free Pass** ends by the clock: its end time is worked out from the pass purchases (each adds
+  30 days, starting from the end of any time still left) and saved, so ads come back on time even
+  offline or with the app left open. When the store stops listing the prepaid plan (expired or
+  refunded) it is cleared at the next check. If the store still lists a pass the device can't
+  account for (topped up before a reinstall), it is trusted for an hour at a time until the next check.
+  Keep `AD_FREE_PASS.days` equal to the plan's duration in Play Console.
+- **VIP while an Ad-free Pass runs:** both VIP base plans have free-trial offers `trial-7d`, `trial-14d`,
+  `trial-21d`, `trial-28d` (eligibility *Developer determined*, so only the app hands them out). A pass
+  holder buying VIP gets the longest trial that ends no later than the pass, so the first payment
+  falls about when the pass ends. VIP's daily coins start when the trial ends, so cancelling during
+  the trial earns nothing extra. Offer IDs and lengths live in `PASS_TRIAL_DAYS` in `game/shop.ts`.
+- Ad-free (Remove Ads, VIP or Ad-free Pass) turns off banners, interstitials, app-open ads and the bonus-gift offer. Rewarded ads stay because players choose them. See the ads section below.
 
 ### Limitations (no backend)
 

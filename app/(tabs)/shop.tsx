@@ -7,10 +7,10 @@ import Panel from '../../components/ui/Panel';
 import GradientButton from '../../components/ui/GradientButton';
 import { artTextShadow, colors, fontFamily, spacing } from '../../theme/tokens';
 import { contentMaxWidth, useResponsive } from '../../theme/responsive';
-import { buy, manageSubscriptions, restorePurchases, useBilling } from '../../game/billing';
-import { claimVipCoins, useProgress } from '../../game/progress';
-import { COIN_PACKS, productName, REMOVE_ADS, VIP, VIP_PLANS, type BuyResult } from '../../game/shop';
-import { subscriptionActive } from '../../game/wallet';
+import { buy, manageSubscriptions, restorePurchases, useBilling, vipTrialFor } from '../../game/billing';
+import { claimVipCoins, useProgress, vipCoinsLocked } from '../../game/progress';
+import { AD_FREE_PASS, COIN_PACKS, productName, VIP, VIP_PLANS, type BuyResult } from '../../game/shop';
+import { adPassActive, DAY_MS, subscriptionActive } from '../../game/wallet';
 import { openLegal, PRIVACY_POLICY_URL, TERMS_URL } from '../../game/legal';
 import { formatCountdown, msUntilReset, today, useNow } from '../../game/daily';
 
@@ -26,9 +26,12 @@ function report(result: BuyResult, success: string) {
   else if (result.outcome === 'error') notify('Purchase failed', result.message);
 }
 
+const formatDateTime = (ms: number) =>
+  new Date(ms).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+
 const formatDate = (ms: number) => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 
-/** Coin packs, Remove Ads, VIP subscriptions and Restore Purchases. */
+/** Coin packs, Ad-free Pass, VIP subscriptions and Restore Purchases (Remove Ads is shown only to its owners). */
 export default function ShopScreen() {
   const billing = useBilling();
   const progress = useProgress();
@@ -45,6 +48,13 @@ export default function ShopScreen() {
   const sub = entitlements.subscription;
   const vipActive = subscriptionActive(entitlements, now);
   const vipClaimed = progress.vipDay === today(now);
+  const passActive = adPassActive(entitlements, now);
+  // Android only (a Play prepaid plan). Not offered to Remove Ads owners or active VIPs, who are
+  // ad-free already; a pass that is still running keeps showing its end date.
+  const showPass = Platform.OS === 'android' && !entitlements.removeAds && (passActive || !vipActive);
+  const coinsLocked = vipCoinsLocked(now);
+  // Both VIP plans carry the same trial offers; the monthly one decides what the note says.
+  const vipTrial = !vipActive && passActive ? vipTrialFor(billing.products[VIP_PLANS[0].id], now) : null;
 
   /** Price label for a product, or why it can't be bought right now. */
   const priceFor = (id: string) => {
@@ -58,19 +68,28 @@ export default function ShopScreen() {
     report(await buy(id), `${coins.toLocaleString()} coins were added to your balance.`);
   }
 
-  async function buyRemoveAds() {
-    report(await buy(REMOVE_ADS), 'Forced ads are gone for good. Restore it on any device with the same store account.');
+  async function buyPass() {
+    report(
+      await buy(AD_FREE_PASS.id),
+      `No forced ads for the next ${AD_FREE_PASS.days} days. It won't renew or charge you again: ads come back when it ends.`,
+    );
   }
 
   async function buyVip(id: string) {
-    report(await buy(id), `VIP is active: no forced ads and ${VIP.dailyCoins} free coins every day.`);
+    const trial = vipTrialFor(billing.products[id]);
+    report(
+      await buy(id),
+      trial
+        ? `VIP is active. It's free for the first ${trial.days} days, so your first payment and your daily coins start on ${formatDate(Date.now() + trial.days * DAY_MS)}.`
+        : `VIP is active: no forced ads and ${VIP.dailyCoins} free coins every day.`,
+    );
   }
 
   async function restore() {
     const r = await restorePurchases();
     if (!r.ok) return notify('Restore failed', r.message);
     if (r.restored.length === 0)
-      return notify('Nothing to restore', 'No Remove Ads or active VIP subscription was found for this store account.');
+      return notify('Nothing to restore', 'No Remove Ads, active VIP subscription or running Ad-free Pass was found for this store account.');
     notify('Purchases restored', r.restored.join('\n'));
   }
 
@@ -133,32 +152,56 @@ export default function ShopScreen() {
           ))}
         </View>
 
-        <Panel variant="purple" radius={24} style={styles.offerCard}>
-          <View style={styles.offerTop}>
-            <View style={[styles.offerIcon, { backgroundColor: colors.coral }]}>
-              <MaterialIcons name="block" size={26} color="#FFFFFF" />
+        {/* Remove Ads is no longer sold; players who bought it keep it (restorable) and see it here. */}
+        {entitlements.removeAds && (
+          <Panel variant="purple" radius={24} style={styles.offerCard}>
+            <View style={styles.offerTop}>
+              <View style={[styles.offerIcon, { backgroundColor: colors.coral }]}>
+                <MaterialIcons name="block" size={26} color="#FFFFFF" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.offerTitle}>Remove Ads</Text>
+                <Text style={styles.offerText}>
+                  Yours forever: no banners, no ads between levels or when you open the game. Watching an ad for free coins stays optional.
+                </Text>
+              </View>
             </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.offerTitle}>Remove Ads</Text>
-              <Text style={styles.offerText}>
-                One purchase, forever: no banners, no ads between levels or when you open the game. Watching an ad for free coins stays optional.
-              </Text>
-            </View>
-          </View>
-          {entitlements.removeAds ? (
             <GradientButton label="Owned" icon="check" variant="cream" height={46} fullWidth disabled />
-          ) : (
-            <GradientButton
-              label={priceFor(REMOVE_ADS)}
-              icon="block"
-              variant="green"
-              height={46}
-              fullWidth
-              disabled={!canBuy(REMOVE_ADS)}
-              onPress={buyRemoveAds}
-            />
-          )}
-        </Panel>
+          </Panel>
+        )}
+
+        {showPass && (
+          <Panel variant="highlight" radius={24} style={styles.offerCard}>
+            <View style={styles.offerTop}>
+              <View style={[styles.offerIcon, { backgroundColor: colors.lagoon }]}>
+                <MaterialIcons name="timer" size={26} color="#FFFFFF" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.offerTitle, styles.inkText]}>Ad-free Pass · {AD_FREE_PASS.days} days</Text>
+                <Text style={[styles.offerText, styles.inkSoftText]}>
+                  Pay once, no banners or between-level ads for {AD_FREE_PASS.days} days. Not a subscription: it never renews or
+                  charges again, and ads come back when it ends.
+                </Text>
+              </View>
+            </View>
+            {passActive ? (
+              <View style={styles.vipStatus}>
+                <MaterialIcons name="verified" size={16} color={colors.greenDeep} />
+                <Text style={styles.vipStatusText}>Ad-free until {formatDateTime(entitlements.adPass!.expiresAt)}</Text>
+              </View>
+            ) : (
+              <GradientButton
+                label={priceFor(AD_FREE_PASS.id)}
+                icon="timer"
+                variant="green"
+                height={46}
+                fullWidth
+                disabled={!canBuy(AD_FREE_PASS.id)}
+                onPress={buyPass}
+              />
+            )}
+          </Panel>
+        )}
 
         <Panel variant="highlight" radius={24} style={styles.offerCard}>
           <View style={styles.offerTop}>
@@ -179,12 +222,18 @@ export default function ShopScreen() {
                 <Text style={styles.vipStatusText}>{vipStatus()}</Text>
               </View>
               <GradientButton
-                label={vipClaimed ? `Next gift in ${formatCountdown(msUntilReset(now))}` : `Claim ${VIP.dailyCoins} coins`}
-                icon={vipClaimed ? 'schedule' : 'card-giftcard'}
+                label={
+                  coinsLocked
+                    ? `Daily coins from ${formatDate(progress.vipCoinsFrom!)}`
+                    : vipClaimed
+                      ? `Next gift in ${formatCountdown(msUntilReset(now))}`
+                      : `Claim ${VIP.dailyCoins} coins`
+                }
+                icon={coinsLocked || vipClaimed ? 'schedule' : 'card-giftcard'}
                 variant="gold"
                 height={46}
                 fullWidth
-                disabled={vipClaimed}
+                disabled={coinsLocked || vipClaimed}
                 onPress={() => claimVipCoins()}
               />
               <GradientButton
@@ -198,25 +247,37 @@ export default function ShopScreen() {
               />
             </>
           ) : (
-            <View style={styles.planRow}>
-              {VIP_PLANS.map((plan) => (
-                <View key={plan.id} style={{ flex: 1, gap: 4 }}>
-                  <Text style={styles.planLabel}>
-                    {plan.period === 'month' ? 'Monthly' : 'Yearly'}
-                    {plan.tag ? ` · ${plan.tag}` : ''}
+            <>
+              {passActive && (
+                <View style={styles.vipStatus}>
+                  <MaterialIcons name="timer" size={16} color={colors.greenDeep} />
+                  <Text style={styles.vipStatusText}>
+                    {vipTrial
+                      ? `You have an Ad-free Pass until ${formatDate(entitlements.adPass!.expiresAt)}. Start VIP now and it's free for ${vipTrial.days} days: first payment and daily coins from ${formatDate(now + vipTrial.days * DAY_MS)}.`
+                      : `Your Ad-free Pass ends ${formatDate(entitlements.adPass!.expiresAt)}. VIP bought now starts today.`}
                   </Text>
-                  <GradientButton
-                    label={priceFor(plan.id)}
-                    variant={plan.period === 'year' ? 'green' : 'purple'}
-                    height={44}
-                    compact
-                    fullWidth
-                    disabled={!canBuy(plan.id)}
-                    onPress={() => buyVip(plan.id)}
-                  />
                 </View>
-              ))}
-            </View>
+              )}
+              <View style={styles.planRow}>
+                {VIP_PLANS.map((plan) => (
+                  <View key={plan.id} style={{ flex: 1, gap: 4 }}>
+                    <Text style={styles.planLabel}>
+                      {plan.period === 'month' ? 'Monthly' : 'Yearly'}
+                      {plan.tag ? ` · ${plan.tag}` : ''}
+                    </Text>
+                    <GradientButton
+                      label={priceFor(plan.id)}
+                      variant={plan.period === 'year' ? 'green' : 'purple'}
+                      height={44}
+                      compact
+                      fullWidth
+                      disabled={!canBuy(plan.id)}
+                      onPress={() => buyVip(plan.id)}
+                    />
+                  </View>
+                ))}
+              </View>
+            </>
           )}
           {!vipActive && (
             <Text style={styles.finePrint}>
@@ -236,7 +297,7 @@ export default function ShopScreen() {
         <Panel variant="frost" radius={22} style={styles.restoreCard}>
           <Text style={styles.restoreTitle}>New phone or reinstalled?</Text>
           <Text style={styles.restoreText}>
-            Restore brings back Remove Ads and an active VIP Pass from your {Platform.OS === 'ios' ? 'Apple ID' : 'Google account'}.
+            Restore brings back Remove Ads, an active VIP Pass and a running Ad-free Pass from your {Platform.OS === 'ios' ? 'Apple ID' : 'Google account'}.
             Coin packs are used up when bought, so the stores can't restore them.
           </Text>
           <GradientButton

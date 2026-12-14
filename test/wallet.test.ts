@@ -1,8 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  adPassActive,
+  adPassExpiry,
+  DAY_MS,
   deliverPurchase,
   isAdFree,
+  passTrialDays,
   NO_ENTITLEMENTS,
   OFFLINE_GRACE_MS,
   pickSubscription,
@@ -154,4 +158,46 @@ test('totals for old saves are rebuilt from the ledger', () => {
     ]),
     { earned: 100, spent: 20 },
   );
+});
+
+const pass = (key: string, purchasedAt: number, over: Partial<PurchaseRecord> = {}) =>
+  coinPurchase({ key, productId: 'ad_free_pass', kind: 'adPass', coins: 0, purchasedAt, ...over });
+
+test('adPassExpiry: one purchase lasts exactly its days', () => {
+  assert.equal(adPassExpiry([pass('a', 1000)], 'ad_free_pass', 30), 1000 + 30 * DAY_MS);
+  assert.equal(adPassExpiry([coinPurchase()], 'ad_free_pass', 30), null);
+});
+
+test('adPassExpiry: buying again while running extends from the old end, after it starts fresh', () => {
+  const t0 = 1000;
+  const topUp = [pass('a', t0), pass('b', t0 + 10 * DAY_MS)];
+  assert.equal(adPassExpiry(topUp, 'ad_free_pass', 30), t0 + 60 * DAY_MS);
+  const later = [pass('b', t0 + 40 * DAY_MS), pass('a', t0)];
+  assert.equal(adPassExpiry(later, 'ad_free_pass', 30), t0 + 70 * DAY_MS);
+});
+
+test('adPassExpiry ignores pending purchases', () => {
+  assert.equal(adPassExpiry([pass('a', 1000, { status: 'pending' })], 'ad_free_pass', 30), null);
+});
+
+test('ads come back the moment the Ad-free Pass ends', () => {
+  const e = { ...NO_ENTITLEMENTS, adPass: { productId: 'ad_free_pass', expiresAt: 5000 } };
+  assert.equal(adPassActive(e, 4999), true);
+  assert.equal(isAdFree(e, 4999), true);
+  assert.equal(adPassActive(e, 5000), false);
+  assert.equal(isAdFree(e, 5000), false);
+  assert.equal(isAdFree(NO_ENTITLEMENTS, 0), false);
+});
+
+test('passTrialDays: longest trial that ends no later than the pass', () => {
+  const offers = [7, 14, 21, 28];
+  const withPass = (daysLeft: number) => ({ ...NO_ENTITLEMENTS, adPass: { productId: 'ad_free_pass', expiresAt: daysLeft * DAY_MS } });
+  assert.equal(passTrialDays(withPass(30), offers, 0), 28);
+  assert.equal(passTrialDays(withPass(21), offers, 0), 21);
+  assert.equal(passTrialDays(withPass(20), offers, 0), 14);
+  assert.equal(passTrialDays(withPass(6), offers, 0), null);
+  assert.equal(passTrialDays(withPass(20), [], 0), null);
+  assert.equal(passTrialDays(NO_ENTITLEMENTS, offers, 0), null);
+  // Pass already over: no trial.
+  assert.equal(passTrialDays(withPass(10), offers, 10 * DAY_MS), null);
 });

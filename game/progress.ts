@@ -53,6 +53,11 @@ export type Progress = {
   entitlements: Entitlements;
   /** Day the VIP coin gift was last claimed. */
   vipDay?: number;
+  /**
+   * VIP bought with a pass-holder free trial: its daily coins start when the trial ends (when it
+   * is first paid for), so a trial cancelled early can't be farmed for coins.
+   */
+  vipCoinsFrom?: number;
 };
 
 const STORAGE_KEY = 'watersort.progress.v1';
@@ -123,6 +128,10 @@ function loadEntitlements(saved: Partial<Entitlements> | undefined): Entitlement
       s && typeof s.productId === 'string'
         ? { productId: s.productId, active: !!s.active, willRenew: s.willRenew ?? null, expiresAt: Number.isFinite(s.expiresAt) ? s.expiresAt : null }
         : null,
+    adPass:
+      saved.adPass && typeof saved.adPass.productId === 'string' && Number.isFinite(saved.adPass.expiresAt)
+        ? { productId: saved.adPass.productId, expiresAt: saved.adPass.expiresAt }
+        : null,
     checkedAt: Number.isFinite(saved.checkedAt) ? saved.checkedAt! : null,
   };
 }
@@ -160,6 +169,7 @@ function fromSaved(saved: Saved): Progress {
     purchases: Array.isArray(saved.purchases) ? saved.purchases.filter(isPurchaseRecord).slice(-PURCHASES_SIZE) : [],
     entitlements: loadEntitlements(saved.entitlements),
     vipDay: Number.isFinite(saved.vipDay) ? saved.vipDay : undefined,
+    vipCoinsFrom: Number.isFinite(saved.vipCoinsFrom) ? saved.vipCoinsFrom : undefined,
   };
 }
 
@@ -318,9 +328,19 @@ export function notePendingPurchase(record: PurchaseRecord) {
   if (next !== state) set(next);
 }
 
-/** VIP's daily coin gift. Returns false if VIP isn't active or it was already claimed today. */
+/** True while a VIP free trial is running, during which there's no daily coin gift. */
+export function vipCoinsLocked(now = Date.now()) {
+  return state.vipCoinsFrom !== undefined && now < state.vipCoinsFrom;
+}
+
+/** Called when VIP is bought with a free trial ending at `at`. */
+export function setVipCoinsFrom(at: number) {
+  set({ ...state, vipCoinsFrom: at });
+}
+
+/** VIP's daily coin gift. Returns false if VIP isn't active, is in its free trial, or was already claimed today. */
 export function claimVipCoins(day = today()) {
-  if (!subscriptionActive(state.entitlements) || state.vipDay === day) return false;
+  if (!subscriptionActive(state.entitlements) || vipCoinsLocked() || state.vipDay === day) return false;
   set({ ...withCoins(state, VIP.dailyCoins, 'vip')!, vipDay: day });
   return true;
 }

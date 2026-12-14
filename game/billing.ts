@@ -1,4 +1,4 @@
-import type { BillingState, BuyResult, RestoreResult } from './shop';
+import type { BillingState, BuyResult, RestoreResult, StoreProduct } from './shop';
 
 /**
  * Web build: there is no App Store / Google Play here, so the shop shows its products as
@@ -18,6 +18,10 @@ export function useBilling(): BillingState {
 
 export function buy(_productId: string): Promise<BuyResult> {
   return Promise.resolve({ outcome: 'error', message: UNAVAILABLE });
+}
+
+export function vipTrialFor(_product: StoreProduct | undefined, _now?: number): { days: number; offerToken: string } | null {
+  return null;
 }
 
 export function restorePurchases(): Promise<RestoreResult> {
