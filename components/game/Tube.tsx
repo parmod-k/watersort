@@ -1,7 +1,9 @@
 import React from 'react';
-import { Animated, View, StyleSheet } from 'react-native';
+import { Animated, Text, View, StyleSheet } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { liquidGradients } from '../../theme/tokens';
+import { fontFamily, hiddenGradient, liquidGradients } from '../../theme/tokens';
+import { Equipped, fluidPalette, stopperLook, vialLook } from '../../game/cosmetics';
+import { useProgress } from '../../game/progress';
 
 export type TubeColor = keyof typeof liquidGradients;
 
@@ -19,6 +21,10 @@ type Props = {
   growColor?: TubeColor;
   /** How many segments the current pour moves. */
   pourCount?: number;
+  /** How many bottom segments are "?" mystery layers whose color is not revealed yet. */
+  hiddenCount?: number;
+  /** Cosmetics to draw instead of the player's equipped ones (Themes tab previews). */
+  look?: Partial<Equipped>;
 };
 
 export default function Tube({
@@ -32,11 +38,21 @@ export default function Tube({
   growAnim,
   growColor,
   pourCount = 1,
+  hiddenCount = 0,
+  look,
 }: Props) {
-  const slotHeight = height / capacity;
+  const { equipped } = useProgress();
+  const vial = vialLook(look?.vial ?? equipped.vial);
+  const stopper = stopperLook(look?.stopper ?? equipped.stopper);
+  const palette = fluidPalette(look?.fluid ?? equipped.fluid);
+  // Liquid fills the glass inside its border (3) and padding (3) on each end.
+  const slotHeight = (height - 12) / capacity;
   const isFull = colorsStack.length === capacity;
   const allSame = isFull && colorsStack.every((c) => c === colorsStack[0]);
   const glowing = complete || allSame;
+  // Rounded capsule: soft shoulders at the mouth, a fuller curve at the base.
+  const topRadius = Math.min(vial.topCap, width * vial.top);
+  const bottomRadius = Math.min(vial.bottomCap, width * vial.bottom);
 
   return (
     <View
@@ -45,24 +61,47 @@ export default function Tube({
         {
           width,
           height,
-          borderRadius: width / 2,
-          borderTopLeftRadius: 10,
-          borderTopRightRadius: 10,
+          borderTopLeftRadius: topRadius,
+          borderTopRightRadius: topRadius,
+          borderBottomLeftRadius: bottomRadius,
+          borderBottomRightRadius: bottomRadius,
+          borderColor: vial.border,
         },
         selected && styles.selectedShell,
-        glowing && styles.glowShell,
+        glowing && !selected && styles.glowShell,
       ]}
     >
-      {/* rim */}
-      <View style={[styles.rim, { width: width + 8, left: -4 }]} />
+      <LinearGradient
+        pointerEvents="none"
+        colors={vial.tint}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={[StyleSheet.absoluteFill, { borderRadius: topRadius }]}
+      />
+      {/* neck lip */}
+      <View
+        style={[
+          styles.lip,
+          {
+            width: width * 0.6,
+            left: width * 0.2 - 3,
+            top: -stopper.height,
+            height: stopper.height,
+            backgroundColor: stopper.fill,
+            borderColor: stopper.border,
+          },
+          selected && styles.lipSelected,
+        ]}
+      />
 
       <View
         style={[
           styles.inner,
           {
-            borderRadius: width / 2 - 3,
-            borderTopLeftRadius: 8,
-            borderTopRightRadius: 8,
+            borderTopLeftRadius: topRadius - 4,
+            borderTopRightRadius: topRadius - 4,
+            borderBottomLeftRadius: bottomRadius - 4,
+            borderBottomRightRadius: bottomRadius - 4,
           },
         ]}
       >
@@ -72,7 +111,8 @@ export default function Tube({
             // Depth from the top; draining segments empty one after another, top first.
             const depth = colorsStack.length - 1 - idx;
             const isDraining = !!shrinkAnim && depth < pourCount;
-            const grad = liquidGradients[color] ?? liquidGradients.cyan;
+            const isHidden = idx < hiddenCount;
+            const grad = isHidden ? hiddenGradient : palette[color] ?? palette.cyan;
             const segStyle = isDraining
               ? {
                   height: shrinkAnim!.interpolate({
@@ -87,6 +127,11 @@ export default function Tube({
                 <LinearGradient colors={grad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={StyleSheet.absoluteFill}>
                   {isTop && !isDraining && <View style={styles.meniscus} />}
                   <View style={styles.segmentShade} />
+                  {isHidden && (
+                    <View style={styles.hiddenMark}>
+                      <Text style={[styles.hiddenText, { fontSize: Math.max(10, slotHeight * 0.45) }]}>?</Text>
+                    </View>
+                  )}
                 </LinearGradient>
               </Animated.View>
             );
@@ -99,7 +144,7 @@ export default function Tube({
               ]}
             >
               <LinearGradient
-                colors={liquidGradients[growColor] ?? liquidGradients.cyan}
+                colors={palette[growColor] ?? palette.cyan}
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 0 }}
                 style={StyleSheet.absoluteFill}
@@ -112,12 +157,13 @@ export default function Tube({
         </View>
       </View>
 
-      {/* glass specular highlights */}
+      {/* front gloss reflection stripe */}
       <LinearGradient
-        colors={['rgba(255,255,255,0.4)', 'rgba(255,255,255,0.15)', 'rgba(255,255,255,0)']}
-        style={[styles.specularLeft, { height: height - 16 }]}
+        pointerEvents="none"
+        colors={['rgba(255,255,255,0.75)', 'rgba(255,255,255,0.15)', 'rgba(255,255,255,0)']}
+        locations={[0, 0.8, 1]}
+        style={[styles.specularLeft, { height: height * 0.86, width: Math.max(4, width * 0.11) }]}
       />
-      <View style={[styles.specularRight, { height: height - 24 }]} />
     </View>
   );
 }
@@ -125,35 +171,44 @@ export default function Tube({
 const styles = StyleSheet.create({
   shell: {
     padding: 3,
-    backgroundColor: 'rgba(255,255,255,0.12)',
+    borderWidth: 3,
+    borderColor: 'rgba(255,255,255,0.78)',
+    backgroundColor: 'rgba(255,255,255,0.08)',
     shadowColor: '#000',
-    shadowOpacity: 0.5,
-    shadowRadius: 14,
-    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.35,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 8 },
     elevation: 8,
   },
   selectedShell: {
-    shadowColor: '#00E5FF',
-    shadowOpacity: 0.6,
-    shadowRadius: 16,
+    borderColor: '#FEF08A',
+    shadowColor: '#FDE047',
+    shadowOpacity: 0.95,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 0 },
   },
   glowShell: {
+    borderColor: '#BBF7D0',
     shadowColor: '#10E599',
-    shadowOpacity: 0.5,
-    shadowRadius: 18,
+    shadowOpacity: 0.7,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 0 },
   },
-  rim: {
+  lip: {
     position: 'absolute',
-    top: -6,
-    height: 10,
-    borderRadius: 6,
-    backgroundColor: 'rgba(255,255,255,0.3)',
-    alignSelf: 'center',
+    top: -9,
+    height: 9,
+    borderRadius: 5,
+    backgroundColor: 'rgba(255,255,255,0.9)',
+    borderWidth: 2,
+    borderColor: 'rgba(220,235,255,0.95)',
+    zIndex: 10,
   },
+  lipSelected: { backgroundColor: '#FEF9C3', borderColor: '#FDE047' },
   inner: {
     flex: 1,
     overflow: 'hidden',
-    backgroundColor: 'rgba(10,12,35,0.5)',
+    backgroundColor: 'rgba(255,255,255,0.1)',
     justifyContent: 'flex-end',
   },
   liquidColumn: {
@@ -170,26 +225,36 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: 'rgba(0,0,0,0.08)',
+    backgroundColor: 'rgba(0,0,0,0.04)',
+  },
+  hiddenMark: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255,255,255,0.25)',
+  },
+  hiddenText: {
+    color: '#FFFFFF',
+    fontFamily: fontFamily.black,
+    textShadowColor: 'rgba(0,0,0,0.4)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 2,
   },
   meniscus: {
-    height: 4,
+    height: 3,
     width: '100%',
-    backgroundColor: 'rgba(255,255,255,0.45)',
+    backgroundColor: 'rgba(255,255,255,0.4)',
   },
   specularLeft: {
     position: 'absolute',
-    top: 8,
-    left: 8,
-    width: 6,
-    borderRadius: 3,
-  },
-  specularRight: {
-    position: 'absolute',
-    top: 12,
-    right: 8,
-    width: 2,
-    borderRadius: 1,
-    backgroundColor: 'rgba(255,255,255,0.15)',
+    top: 6,
+    left: 4,
+    borderRadius: 4,
+    zIndex: 8,
   },
 });

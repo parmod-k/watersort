@@ -2,144 +2,224 @@ import React, { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import GameHeader from '../../components/GameHeader';
-import GlassPill from '../../components/ui/GlassPill';
-import GradientButton from '../../components/ui/GradientButton';
-import Tube from '../../components/game/Tube';
-import { colors, fontFamily, radii, spacing } from '../../theme/tokens';
+import Panel from '../../components/ui/Panel';
+import Pill from '../../components/ui/Pill';
+import GradientButton, { ButtonVariant } from '../../components/ui/GradientButton';
+import Tube, { TubeColor } from '../../components/game/Tube';
+import { artTextShadow, colors, fontFamily, radii, spacing } from '../../theme/tokens';
+import { contentMaxWidth, useResponsive } from '../../theme/responsive';
+import { CosmeticItem, CosmeticSlot, isOwned, itemsFor } from '../../game/cosmetics';
+import { buyCosmetic, claimDailyBonus, equipCosmetic, totalStars, useProgress } from '../../game/progress';
+import { DAILY_BONUS, formatCountdown, msUntilReset, today, useNow } from '../../game/daily';
 
-const tabs = ['Vial Shapes', 'Fluid Styles', 'Stoppers'];
+const tabs: { slot: CosmeticSlot; label: string; section: string }[] = [
+  { slot: 'vial', label: 'Vial Shapes', section: 'Vial Collection' },
+  { slot: 'fluid', label: 'Fluid Styles', section: 'Fluid Collection' },
+  { slot: 'stopper', label: 'Stoppers', section: 'Stopper Collection' },
+];
 
-type VialItem = {
-  id: string;
-  name: string;
-  sub: string;
-  tag?: string;
-  tagColor?: string;
-  cta: string;
-  ctaKind: 'equipped' | 'equip' | 'locked';
+/** Fluid styles show several colors so the recolor is visible; other slots show one. */
+const PREVIEW_STACK: Record<CosmeticSlot, TubeColor[]> = {
+  vial: ['cyan', 'purple', 'yellow'],
+  fluid: ['red', 'green', 'yellow'],
+  stopper: ['pink', 'cyan', 'orange'],
+};
+const CARD_STACK: Record<CosmeticSlot, TubeColor[]> = {
+  vial: ['cyan', 'cyan'],
+  fluid: ['pink', 'lime'],
+  stopper: ['orange', 'orange'],
 };
 
-const vials: VialItem[] = [
-  { id: '1', name: 'Standard Cylinder', sub: 'Default Classic', tag: 'Equipped', tagColor: colors.primaryContainer, cta: 'In Use', ctaKind: 'equipped' },
-  { id: '2', name: 'Alchemist Flask', sub: 'Erlenmeyer Core', tag: '250ml', tagColor: colors.onSurfaceVariant, cta: 'Equip', ctaKind: 'equip' },
-  { id: '3', name: 'Potion Bottle', sub: 'Curved Witching Phial', tag: 'Cork Stopper', tagColor: colors.amber, cta: 'Equip', ctaKind: 'equip' },
-  { id: '4', name: 'Galaxy Shards', sub: '4/5 Shards', tag: 'Epic Tier', tagColor: colors.secondary, cta: '500 Coins', ctaKind: 'locked' },
-  { id: '5', name: 'Cryo Tube', sub: 'Reinforced Chamber', tag: 'Tech', tagColor: colors.onSurfaceVariant, cta: '1,200 Coins', ctaKind: 'locked' },
-  { id: '6', name: 'Prism Crystal', sub: 'Faceted VIP Glow', tag: 'Legendary', tagColor: colors.amber, cta: 'VIP Pass', ctaKind: 'locked' },
-];
+type ItemAction = {
+  label: string;
+  variant: ButtonVariant;
+  icon?: React.ComponentProps<typeof MaterialIcons>['name'];
+  disabled: boolean;
+  onPress?: () => void;
+};
 
 export default function ThemesScreen() {
   const [tab, setTab] = useState(0);
+  const progress = useProgress();
+  const now = useNow();
+  const { width, isTablet, isCompact, gutter } = useResponsive();
+  // 2 cards per row on phones, 3 on tablets; sized from the centred column width.
+  const columns = isTablet ? 3 : 2;
+  const gridGap = 12;
+  const columnW = Math.min(width, contentMaxWidth.page) - gutter * 2;
+  const cardW = Math.floor((columnW - gridGap * (columns - 1)) / columns);
+
+  const { slot, section } = tabs[tab];
+  const items = itemsFor(slot);
+  const stars = totalStars(progress.records);
+  const owns = (item: CosmeticItem) => isOwned(item, progress.owned, progress.unlocked, stars);
+  const equippedId = progress.equipped[slot];
+  // The item shown in the big preview; tapping a card previews it without equipping.
+  const [previewIds, setPreviewIds] = useState<Partial<Record<CosmeticSlot, string>>>({});
+  const preview = items.find((i) => i.id === previewIds[slot]) ?? items.find((i) => i.id === equippedId) ?? items[0];
+  const bonusClaimed = progress.bonusDay === today(now);
+
+  function actionFor(item: CosmeticItem): ItemAction {
+    if (item.id === equippedId) return { label: 'In Use', variant: 'cream', icon: 'check', disabled: true };
+    if (owns(item)) return { label: 'Equip', variant: 'green', disabled: false, onPress: () => equipCosmetic(item.id) };
+    const u = item.unlock;
+    if (u.kind === 'coins') {
+      const affordable = progress.coins >= u.price;
+      return {
+        label: u.price.toLocaleString(),
+        variant: 'gold',
+        icon: 'monetization-on',
+        disabled: !affordable,
+        onPress: () => buyCosmetic(item.id),
+      };
+    }
+    if (u.kind === 'level') return { label: `Level ${u.level}`, variant: 'purple', icon: 'lock', disabled: true };
+    if (u.kind === 'stars') return { label: `${stars}/${u.stars}`, variant: 'purple', icon: 'star', disabled: true };
+    return { label: 'Equip', variant: 'green', disabled: false, onPress: () => equipCosmetic(item.id) };
+  }
+
+  /** Why a locked item can't be equipped yet, shown under the preview. */
+  function lockHint(item: CosmeticItem) {
+    const u = item.unlock;
+    if (owns(item)) return item.sub;
+    if (u.kind === 'coins')
+      return progress.coins >= u.price ? `Buy for ${u.price.toLocaleString()} coins` : `Need ${(u.price - progress.coins).toLocaleString()} more coins`;
+    if (u.kind === 'level') return `Unlocks when you reach level ${u.level}`;
+    if (u.kind === 'stars') return `Unlocks at ${u.stars} stars (you have ${stars})`;
+    return item.sub;
+  }
+
+  const previewAction = actionFor(preview);
+  const unlockedCount = items.filter(owns).length;
 
   return (
     <View style={styles.screen}>
       <GameHeader />
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView contentContainerStyle={[styles.content, { paddingHorizontal: gutter }]} showsVerticalScrollIndicator={false}>
         <View style={styles.tabsRow}>
           {tabs.map((t, i) => (
-            <Pressable key={t} onPress={() => setTab(i)}>
-              <GlassPill
-                tint={i === tab ? 'glow' : 'low'}
-                style={[styles.tabPill, i === tab && styles.tabPillActive]}
-              >
-                <Text style={[styles.tabText, i === tab && styles.tabTextActive]}>{t}</Text>
-              </GlassPill>
+            <Pressable key={t.slot} onPress={() => setTab(i)}>
+              <Pill variant={i === tab ? 'purple' : 'cream'} radius={radii.full} style={styles.tabPill}>
+                <Text style={[styles.tabText, i === tab && styles.tabTextActive]}>{t.label}</Text>
+              </Pill>
             </Pressable>
           ))}
         </View>
 
-        <GlassPill tint="low" style={styles.previewCard} radius={radii.lg}>
+        <Panel style={styles.previewCard} radius={28}>
           <View style={styles.previewTop}>
             <View style={styles.liveRow}>
               <View style={styles.liveDot} />
               <Text style={styles.liveText}>LIVE PREVIEW</Text>
             </View>
             <View style={styles.editionPill}>
-              <Text style={styles.editionText}>Standard Edition</Text>
+              <Text style={styles.editionText}>{preview.tag}</Text>
             </View>
           </View>
-          <View style={styles.previewTubeWrap}>
-            <Tube colorsStack={['cyan', 'purple', 'yellow']} capacity={4} width={64} height={200} />
-          </View>
-          <View style={styles.previewBottom}>
-            <View>
-              <Text style={styles.previewTitle}>Standard Cylinder</Text>
-              <Text style={styles.previewSub}>Classic balanced acoustic crystal</Text>
-            </View>
-            <GradientButton
-              label="Try in Game"
-              icon="sports-esports"
-              height={40}
-              colorsArr={[colors.surfaceContainerHighest, colors.surfaceContainerHighest, colors.surfaceContainerHighest]}
-              edgeColor="#000000"
-              textColor={colors.onSurface}
+          <View style={styles.previewStage}>
+            <Tube
+              colorsStack={PREVIEW_STACK[slot]}
+              capacity={4}
+              width={isTablet ? 80 : isCompact ? 54 : 64}
+              height={isTablet ? 250 : isCompact ? 170 : 200}
+              look={{ ...progress.equipped, [slot]: preview.id }}
             />
           </View>
-        </GlassPill>
+          <View style={styles.previewBottom}>
+            <View style={{ flex: 1, minWidth: 160 }}>
+              <Text style={styles.previewTitle}>{preview.name}</Text>
+              <Text style={styles.previewSub}>{lockHint(preview)}</Text>
+            </View>
+            <GradientButton
+              label={previewAction.label}
+              icon={previewAction.icon}
+              variant={previewAction.variant}
+              disabled={previewAction.disabled}
+              onPress={previewAction.onPress}
+              height={46}
+            />
+          </View>
+        </Panel>
 
         <View style={styles.sectionHeader}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <MaterialIcons name="category" size={16} color={colors.onSurfaceVariant} />
-            <Text style={styles.sectionTitle}>Vial Collections</Text>
+            <MaterialIcons name="category" size={18} color={colors.goldPale} style={styles.headerIcon} />
+            <Text style={styles.sectionTitle}>{section}</Text>
           </View>
-          <Text style={styles.sectionMeta}>3 / 6 Unlocked</Text>
+          <Text style={styles.sectionMeta}>
+            {unlockedCount} / {items.length} Unlocked
+          </Text>
         </View>
 
-        <View style={styles.grid}>
-          {vials.map((v) => (
-            <GlassPill key={v.id} tint="low" style={styles.card} radius={radii.md}>
-              {v.tag && (
-                <Text style={[styles.cardTag, { color: v.tagColor }]} numberOfLines={1}>
-                  {v.ctaKind === 'equipped' ? '✓ ' : ''}
-                  {v.tag}
-                </Text>
-              )}
-              <View style={styles.cardTubeWrap}>
-                <Tube colorsStack={['cyan']} capacity={2} width={40} height={90} />
-              </View>
-              <Text style={styles.cardName}>{v.name}</Text>
-              <Text style={styles.cardSub} numberOfLines={1}>{v.sub}</Text>
-              {v.ctaKind === 'equipped' ? (
-                <View style={styles.inUsePill}>
-                  <MaterialIcons name="check" size={14} color={colors.onSurfaceVariant} />
-                  <Text style={styles.inUseText}>In Use</Text>
-                </View>
-              ) : (
-                <GradientButton
-                  label={v.cta}
-                  height={34}
-                  colorsArr={
-                    v.ctaKind === 'equip'
-                      ? [colors.primaryFixedDim, colors.primaryContainer, colors.primaryFixed]
-                      : [colors.surfaceContainerHighest, colors.surfaceContainerHighest, colors.surfaceContainerHighest]
-                  }
-                  edgeColor={v.ctaKind === 'equip' ? '#009BB0' : '#000'}
-                  textColor={v.ctaKind === 'equip' ? colors.onPrimaryFixed : colors.onSurface}
-                />
-              )}
-            </GlassPill>
-          ))}
+        <View style={[styles.grid, { gap: gridGap }]}>
+          {items.map((item) => {
+            const action = actionFor(item);
+            const equipped = item.id === equippedId;
+            return (
+              <Pressable key={item.id} onPress={() => setPreviewIds((p) => ({ ...p, [slot]: item.id }))}>
+                <Panel
+                  variant={item.id === preview.id ? 'highlight' : 'cream'}
+                  style={[styles.card, { width: cardW }]}
+                  radius={22}
+                >
+                  <View style={[styles.cardTag, { backgroundColor: equipped ? '#10B981' : item.tagColor }]}>
+                    <Text style={styles.cardTagText} numberOfLines={1}>
+                      {equipped ? '✓ Equipped' : item.tag}
+                    </Text>
+                  </View>
+                  <View style={styles.cardTubeWrap}>
+                    <Tube
+                      colorsStack={CARD_STACK[slot]}
+                      capacity={2}
+                      width={40}
+                      height={90}
+                      selected={equipped}
+                      look={{ ...progress.equipped, [slot]: item.id }}
+                    />
+                  </View>
+                  <Text style={styles.cardName} numberOfLines={1}>
+                    {item.name}
+                  </Text>
+                  <Text style={styles.cardSub} numberOfLines={1}>
+                    {item.sub}
+                  </Text>
+                  <GradientButton
+                    label={action.label}
+                    icon={action.icon}
+                    variant={action.variant}
+                    height={40}
+                    compact
+                    fullWidth
+                    disabled={action.disabled}
+                    onPress={action.onPress}
+                    style={{ marginTop: 6 }}
+                  />
+                </Panel>
+              </Pressable>
+            );
+          })}
         </View>
 
-        <GlassPill tint="glow" style={styles.treasuryBar} radius={radii.full}>
-          <View style={styles.treasuryRow}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <MaterialIcons name="monetization-on" size={18} color={colors.amber} />
-              <View>
-                <Text style={styles.treasuryLabel}>TREASURY</Text>
-                <Text style={styles.treasuryValue}>1,450</Text>
-              </View>
+        <Panel variant="purple" radius={radii.full} style={styles.treasuryBar}>
+          <View style={styles.treasuryLeft}>
+            <View style={styles.coinDisk}>
+              <MaterialIcons name="monetization-on" size={22} color={colors.goldRim} />
             </View>
-            <GradientButton
-              label="Watch for +50 Shards"
-              icon="play-circle-filled"
-              height={40}
-              colorsArr={[colors.secondaryContainer, colors.violet, colors.secondaryContainer]}
-              edgeColor="#6D019C"
-              textColor="#fff"
-            />
+            <View>
+              <Text style={styles.treasuryLabel}>TREASURY</Text>
+              <Text style={styles.treasuryValue}>{progress.coins.toLocaleString()}</Text>
+            </View>
           </View>
-        </GlassPill>
+          <GradientButton
+            label={bonusClaimed ? `Next in ${formatCountdown(msUntilReset(now))}` : `Daily +${DAILY_BONUS}`}
+            icon={bonusClaimed ? 'schedule' : 'card-giftcard'}
+            variant="gold"
+            height={44}
+            compact={isCompact}
+            disabled={bonusClaimed}
+            onPress={claimDailyBonus}
+          />
+        </Panel>
         <View style={{ height: 24 }} />
       </ScrollView>
     </View>
@@ -147,50 +227,84 @@ export default function ThemesScreen() {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.surface },
-  content: { paddingHorizontal: spacing.margin, paddingTop: spacing.md, paddingBottom: 24 },
-  tabsRow: { flexDirection: 'row', gap: 8, marginBottom: spacing.lg },
-  tabPill: { paddingHorizontal: 14, paddingVertical: 8 },
-  tabPillActive: { borderColor: colors.primaryContainer },
-  tabText: { color: colors.onSurfaceVariant, fontFamily: fontFamily.labelMd, fontSize: 12 },
-  tabTextActive: { color: colors.primaryContainer },
+  screen: { flex: 1 },
+  content: { width: '100%', maxWidth: contentMaxWidth.page, alignSelf: 'center', paddingTop: spacing.sm, paddingBottom: 24 },
+  tabsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: spacing.md },
+  tabPill: { paddingHorizontal: 14, paddingVertical: 7 },
+  tabText: { color: colors.inkSoft, fontFamily: fontFamily.extraBold, fontSize: 13 },
+  tabTextActive: { color: '#FFFFFF' },
 
-  previewCard: { padding: 16, marginBottom: spacing.xl },
-  previewTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
+  previewCard: { padding: 14, marginBottom: spacing.lg },
+  previewTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
   liveRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  liveDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.cyan },
-  liveText: { color: colors.primary, fontFamily: fontFamily.labelSm, fontSize: 10, letterSpacing: 1 },
-  editionPill: { backgroundColor: 'rgba(255,255,255,0.08)', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
-  editionText: { color: colors.onSurfaceVariant, fontFamily: fontFamily.labelSm, fontSize: 10 },
-  previewTubeWrap: { alignItems: 'center', paddingVertical: 20 },
-  previewBottom: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12 },
-  previewTitle: { color: colors.onSurface, fontFamily: fontFamily.headlineSm, fontSize: 17 },
-  previewSub: { color: colors.onSurfaceVariant, fontFamily: fontFamily.bodySm, fontSize: 12, marginTop: 2 },
+  liveDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.guava },
+  liveText: { color: colors.guava, fontFamily: fontFamily.black, fontSize: 11, letterSpacing: 1 },
+  editionPill: { backgroundColor: colors.creamEdge, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
+  editionText: { color: colors.inkSoft, fontFamily: fontFamily.bold, fontSize: 11 },
+  // A sky-blue lagoon well so the clear glass reads against the cream card.
+  previewStage: {
+    alignItems: 'center',
+    paddingTop: 26,
+    paddingBottom: 18,
+    borderRadius: 20,
+    backgroundColor: '#38BDF8',
+    borderWidth: 2,
+    borderColor: '#FFFFFF',
+    marginBottom: 12,
+  },
+  previewBottom: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12 },
+  previewTitle: { color: colors.ink, fontFamily: fontFamily.extraBold, fontSize: 18 },
+  previewSub: { color: colors.inkSoft, fontFamily: fontFamily.medium, fontSize: 12, marginTop: 2 },
 
   sectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: spacing.md },
-  sectionTitle: { color: colors.onSurface, fontFamily: fontFamily.labelLg, fontSize: 14 },
-  sectionMeta: { color: colors.onSurfaceVariant, fontFamily: fontFamily.labelSm, fontSize: 11 },
+  headerIcon: artTextShadow,
+  sectionTitle: { color: '#FFFFFF', fontFamily: fontFamily.black, fontSize: 17, ...artTextShadow },
+  sectionMeta: { color: colors.onArtGold, fontFamily: fontFamily.black, fontSize: 12, ...artTextShadow },
 
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginBottom: spacing.xl },
-  card: { width: '47%', padding: 12, gap: 6 },
-  cardTag: { fontFamily: fontFamily.labelSm, fontSize: 10, letterSpacing: 0.3 },
-  cardTubeWrap: { alignItems: 'center', paddingVertical: 10 },
-  cardName: { color: colors.onSurface, fontFamily: fontFamily.headlineSm, fontSize: 14 },
-  cardSub: { color: colors.onSurfaceVariant, fontFamily: fontFamily.bodySm, fontSize: 11 },
-  inUsePill: {
+  grid: { flexDirection: 'row', flexWrap: 'wrap', marginBottom: spacing.lg },
+  card: { padding: 10, gap: 2 },
+  cardTag: {
+    alignSelf: 'flex-start',
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderWidth: 1.5,
+    borderColor: '#FFFFFF',
+    maxWidth: '100%',
+  },
+  cardTagText: { color: '#FFFFFF', fontFamily: fontFamily.black, fontSize: 10 },
+  cardTubeWrap: {
+    alignItems: 'center',
+    paddingTop: 16,
+    paddingBottom: 10,
+    marginVertical: 6,
+    borderRadius: 16,
+    backgroundColor: '#7DD3FC',
+  },
+  cardName: { color: colors.ink, fontFamily: fontFamily.extraBold, fontSize: 14 },
+  cardSub: { color: colors.inkSoft, fontFamily: fontFamily.medium, fontSize: 11 },
+
+  treasuryBar: {
+    paddingVertical: 8,
+    paddingLeft: 10,
+    paddingRight: 8,
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  treasuryLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  coinDisk: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: colors.goldPale,
+    borderWidth: 2,
+    borderColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 4,
-    backgroundColor: 'rgba(255,255,255,0.06)',
-    borderRadius: 999,
-    paddingVertical: 8,
-    marginTop: 4,
   },
-  inUseText: { color: colors.onSurfaceVariant, fontFamily: fontFamily.labelSm, fontSize: 11 },
-
-  treasuryBar: { padding: 12 },
-  treasuryRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  treasuryLabel: { color: colors.onSurfaceVariant, fontFamily: fontFamily.labelSm, fontSize: 9, letterSpacing: 0.5 },
-  treasuryValue: { color: colors.onSurface, fontFamily: fontFamily.counterNum, fontSize: 15 },
+  treasuryLabel: { color: '#E9D5FF', fontFamily: fontFamily.black, fontSize: 9, letterSpacing: 1 },
+  treasuryValue: { color: '#FFFFFF', fontFamily: fontFamily.black, fontSize: 17 },
 });

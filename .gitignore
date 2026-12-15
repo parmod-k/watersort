@@ -39,3 +39,9 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# backend secrets
+server/.env
+
+# native build output of local Expo modules
+/modules/*/android/build/
