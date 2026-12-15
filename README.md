@@ -289,6 +289,39 @@ build service). `eas.json` already has a `production` profile that outputs an ap
    eas submit --platform android --latest
    ```
 
+   Once the automatic setup below is done, merging to `main` runs steps 3–5 for you.
+
+### Automatic build on merge to `main`
+
+`.eas/workflows/release-android.yml` (EAS Workflows) runs on every push or merge to `main`. It builds
+the production AAB, then uploads it to Google Play on the **internal testing** track as a **draft**
+(set in `submit.production` in `eas.json`). Nothing goes live until you roll it out in Play Console.
+
+One-time setup:
+
+1. **Connect GitHub:** on expo.dev, go to the project → GitHub, install the Expo GitHub app and
+   select this repo. Pushes don't start runs until this is done.
+2. **Google Play service account key:** create one by following
+   https://expo.fyi/creating-google-service-account, then upload it with
+   `eas credentials --platform android` → production → Google Service Account. You can also upload
+   it on expo.dev under Credentials → Android → `com.watersortapp` → Service credentials.
+3. **First Play upload by hand:** Google requires the app's first AAB to be uploaded manually in
+   Play Console. After that, the workflow can submit.
+
+Each release:
+
+- Bump `expo.version` in `app.json` before merging. EAS raises `versionCode` itself.
+- Merge to `main`. Watch the run on expo.dev → Workflows.
+- In Play Console, check the draft on Internal testing and roll it out or promote it to Production.
+
+Notes:
+
+- Every merge to `main` uses one EAS build from your plan's quota. To skip a run (docs-only changes,
+  for example), put `[eas skip]` in the commit message.
+- To run the workflow by hand: `eas workflow:run .eas/workflows/release-android.yml`.
+- To publish straight to production, change `track` to `production` in `eas.json` and remove
+  `releaseStatus`. Do this only once you trust the pipeline.
+
 ### Build the AAB locally (optional)
 
 - `eas build --platform android --profile production --local` runs the same build on your machine,
