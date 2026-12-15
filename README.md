@@ -223,11 +223,83 @@ so iOS release builds show no ads until an iOS app is added in AdMob.
     100 coins
 
 
-## Production
+## Build an Android App Bundle (AAB) for Google Play
 
-  cd D:\work\WaterSortApp
-  npx --yes eas-cli@latest whoami
-  npx --yes eas-cli@latest project:info
-  npx --yes eas-cli@latest build --platform android --profile production
+Google Play only accepts an `.aab` signed with your upload key. The build runs on EAS (Expo's cloud
+build service). `eas.json` already has a `production` profile that outputs an app bundle
+(`buildType: "app-bundle"`).
 
-  npx eas-cli build --platform android
+### One-time setup
+
+1. **Install the EAS CLI and log in** with the Expo account that owns this project (`owner` in `app.json`):
+
+   ```powershell
+   npm install -g eas-cli
+   eas login
+   ```
+
+   No global install? Use `npx --yes eas-cli@latest` in place of `eas` in every command below.
+
+2. **Check that you're logged in and the project is linked:**
+
+   ```powershell
+   eas whoami
+   eas project:info
+   ```
+
+3. **Signing key:**
+   - **New app:** when the first build asks to generate a new Android keystore, answer **Yes**. EAS
+     stores it for you.
+   - **App already on Google Play:** upload your existing keystore first with `eas credentials`
+     (Android → production → Keystore). Play rejects an AAB signed with a different key.
+   - To back up the key, download it with `eas credentials`. Keep it private and out of git.
+
+### Build steps
+
+1. **Bump the version** in `app.json` (`expo.version`, e.g. `1.0.2` → `1.0.3`) for every Play release.
+   You don't need to change `versionCode`. `eas.json` uses `appVersionSource: "remote"` and
+   `autoIncrement: true`, so EAS raises it on each build.
+
+2. **Commit your changes.** EAS uploads only the files git tracks. `android/` is git-ignored, so EAS
+   generates it again from `app.json` and `plugins/`.
+
+   ```powershell
+   npx expo-doctor
+   git add -A
+   git commit -m "Release 1.0.3"
+   ```
+
+3. **Start the build:**
+
+   ```powershell
+   eas build --platform android --profile production
+   ```
+
+   The build takes about 10–20 minutes. Follow it in the terminal or at expo.dev → project → Builds.
+
+4. **Download the `.aab`** from the link EAS prints, or from the Builds page.
+
+5. **Upload to Google Play.** In Play Console go to Testing → Internal testing (or Production) →
+   Create new release, upload the `.aab`, add release notes, and roll out.
+
+   You can also let EAS submit it. This needs a Google Play service account JSON key, and the app's
+   **first** upload must be done by hand in Play Console:
+
+   ```powershell
+   eas submit --platform android --latest
+   ```
+
+### Build the AAB locally (optional)
+
+- `eas build --platform android --profile production --local` runs the same build on your machine,
+  but only on macOS or Linux (on Windows, use WSL).
+- `.\gradlew.bat bundleRelease` in `android\` produces
+  `android\app\build\outputs\bundle\release\app-release.aab`. The generated project signs release
+  builds with the **debug** key, though, and Play rejects that. Use EAS unless you add your own release
+  `signingConfig`, and keep in mind that `expo prebuild --clean` removes it again.
+
+### Before each release
+
+- Go through `Play Store Launch & Policy Checklist.md`.
+- Release builds use the real AdMob unit IDs (see Ads above). Test with the internal testing track
+  before production.
